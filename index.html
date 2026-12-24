@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ASCII Lily Bloom 3D — by sanss-</title>
+<style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+        width: 100%; height: 100%; background: #000; color: #e8eeff; overflow: hidden; user-select: none; -webkit-user-select: none;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+    #canvas { display: block; width: 100%; height: 100%; background: #000; cursor: grab; touch-action: none; }
+    #canvas.dragging { cursor: grabbing; }
+    #error-box {
+        display: none; position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
+        max-width: min(760px, calc(100vw - 24px)); padding: 12px 16px; border-radius: 10px;
+        background: rgba(65, 12, 18, .92); border: 1px solid rgba(255, 120, 120, .65); color: #ffd7d7;
+        font-size: 12px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; z-index: 30;
+    }
+    #hint-bar {
+        position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%);
+        display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 14px;
+        width: max-content; max-width: calc(100vw - 24px); padding: 7px 16px; border-radius: 20px;
+        background: rgba(8, 12, 22, .72); border: 1px solid rgba(150, 205, 255, .18);
+        backdrop-filter: blur(8px); font-size: 12px; color: rgba(215, 228, 255, .85); z-index: 10;
+    }
+    #hint-bar button {
+        background: transparent; border: 0; color: inherit; font: inherit; cursor: pointer;
+        display: inline-flex; align-items: center; gap: 5px; padding: 2px 4px; border-radius: 6px;
+    }
+    #hint-bar button:hover { color: #fff; background: rgba(150, 205, 255, .14); }
+    #hint-bar button:focus-visible { outline: 2px solid #96cdff; }
+    .kbd {
+        padding: 1px 6px; border-radius: 4px; background: rgba(64, 132, 255, .2);
+        border: 1px solid rgba(150, 205, 255, .35); color: #96cdff; font-weight: 600; font-size: 11px;
+    }
+    #toast {
+        position: fixed; top: 18px; left: 50%; transform: translateX(-50%) translateY(-10px);
+        padding: 8px 16px; border-radius: 999px; background: rgba(16, 28, 52, .88);
+        border: 1px solid rgba(150, 205, 255, .35); color: #f6f8ff; font-size: 12px;
+        opacity: 0; pointer-events: none; transition: opacity .25s, transform .25s; z-index: 20;
+    }
+    #toast.show { opacity: 1; transform: translateX(-50%); }
+    @media (max-width: 600px) { .kbd { display: none; } #hint-bar { font-size: 11px; gap: 2px 8px; padding: 6px 12px; } }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<div id="error-box" role="alert"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<nav id="hint-bar" aria-label="Kontrol animasi">
+    <span>Geser untuk memutar 3D</span>
+    <button id="btn-restart" type="button"><span class="kbd">SPASI</span> Ulangi</button>
+    <button id="btn-fullscreen" type="button"><span class="kbd">F</span> Layar Penuh</button>
+    <button id="btn-png" type="button"><span class="kbd">S</span> Simpan PNG</button>
+    <button id="btn-txt" type="button"><span class="kbd">T</span> Ekspor Braille</button>
+</nav>
+
+<script>
+(() => {
+"use strict";
+const errorBox = document.getElementById("error-box");
+function showFatalError(e) {
+    errorBox.style.display = "block";
+    errorBox.textContent = "Terjadi kesalahan skrip:\n" + (e && (e.stack || e.message) || String(e));
+}
+window.addEventListener("error", ev => showFatalError(ev.error || ev.message));
+
+// ===================== PENGATURAN UTAMA =====================
+const CONFIG = {
+    // Tulisan kembang api
+    TEXT_LINES: ["by", "sanss-"],
+    TEXT_DEPTH: 0.34,        // tebal huruf 3D (relatif terhadap ukuran font)
+    TEXT_HOLD: 6.5,          // lama tulisan bertahan (detik)
+    FIREWORK_DELAY: [1.0, 1.7], // waktu luncur pertama: kiri, kanan
+    ROCKET_TIME: 1.25,
+    BURST_TIME: 0.95,        // lama letusan sebelum menjadi tulisan
+    MORPH_TIME: 1.15,
+    FALL_TIME: 1.9,
+    SMALL_SHELLS: 1.5,       // jeda kembang api kecil (detik), 0 = mati
+
+    // Kamera 3D
+    CAM_SWING: 0.42,         // ayunan otomatis (radian)
+    CAM_SPEED: 0.42,
+    CAM_DIST: 1050,          // makin kecil makin kuat perspektifnya
+
+    DESIGN_W: 1280, DESIGN_H: 800, BOUQUET_W: 940,
+    DOT_SIZE: 2, DOT_GAP: 1, CELL_GAP: 1,
+    DITHER: true, OUTLINE: true, GLOW: true,
+    LILY_SIZE: 158, LEAF_LENGTH: 150, SPRIG_SIZE: 16, STEM_WIDTH: 12, GREEN_BRIGHTNESS: 0.8,
+    SPARKLES: 130,
+    BUTTERFLY_FLIGHT: 3.2, BUTTERFLY_REST: 2.6, BUTTERFLY_SIZE: 88, BUTTERFLY_FLAP: 3.0,
+    TOUCH_SPARKS: 90, SPREAD_SPEED: 380,
+    SWIRL_SPEED: 320, SWIRL_COUNT: 7, SWIRL_LENGTH: 300, SWIRL_HOLD: 1.6, SWIRL_FADE: 1.8, AMBIENT_SWIRLS: 4,
+    GROW_TIME: 1.8, BLOOM_TIME: 3.2, WIND_STRENGTH: 26,
+};
+
+// [x, y, z, jenis, arah_deg, kemiringan_deg] — z positif = lebih dekat ke penonton
+const BOUQUET = [
+    [-20, 505, 150, "open", 268, 70],
+    [-60, 165, -60, "open", 98, 50],
+    [-125, 305, 40, "open", 145, 62],
+    [105, 312, 55, "open", 42, 62],
+    [-275, 360, -30, "open", 196, 34],
+    [285, 392, -20, "half", -18, 36],
+    [-205, 478, 90, "open", 212, 62],
+    [200, 490, 100, "open", 322, 62],
+    [-285, 205, -120, "bud", 112, 10],
+    [112, 175, -110, "bud", 82, 12],
+    [28, 222, -150, "bud", 90, -10],
+    [215, 262, -130, "bud", 62, 5],
+];
+
+const PAL = [[246,248,255],[64,132,255],[150,205,255],[40,66,150],[255,140,30],[78,182,92]];
+const WHITE = 0, BLUE = 1, SKY = 2, NAVY = 3, ORANGE = 4, GREEN = 5;
+const MIX = 8;
+const RGB = [];
+PAL.forEach((p, c) => {
+    for (let m = 0; m < MIX; m++) {
+        const k = c === GREEN ? CONFIG.GREEN_BRIGHTNESS : 1;
+        RGB.push(p.map((v, i) => (PAL[0][i] + (v - PAL[0][i]) * m / (MIX - 1)) * k));
+    }
+});
+const col = (c, t) => c * MIX + (t <= 0 ? 0 : t >= 1 ? MIX - 1 : Math.round(t * (MIX - 1)));
+
+const BAYER = [0.5,8.5,2.5,10.5, 12.5,4.5,14.5,6.5, 3.5,11.5,1.5,9.5, 15.5,7.5,13.5,5.5].map(v => v / 16 * 0.92);
+const BITS = [1,8, 2,16, 4,32, 64,128];
+const G_STEM = 2000, G_LEAF = 3000, G_SPRIG = 4000, G_SWIRL = 5000, G_SPARK = 6000, G_FLY = 7000, G_SHELL = 8000, G_TEXT = 9000;
+
+// ===================== UTILITAS =====================
+const { sin, cos, PI, pow, abs, min, max, exp, sqrt, hypot, random, atan2 } = Math;
+const TAU = PI * 2;
+const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = x => { x = clamp(x); return x * x * (3 - 2 * x); };
+const easeOut = x => 1 - pow(1 - clamp(x), 3);
+const easeBack = x => { x = clamp(x) - 1; return 1 + 2.2 * x * x * x + 1.2 * x * x; };
+const odd = (x, lo, hi) => clamp(2 * Math.round((x - 1) / 2) + 1, lo, hi);
+const wind = t => (sin(t * .8) + .45 * sin(t * 1.9 + 1.3) + .2 * sin(t * 3.7 + .4)) / 1.65 + pow(max(0, sin(t * .31 + 1)), 6) * 1.2;
+
+function lookRotation(dx, dy, dz, spin) {
+    let xx, xy, xz;
+    if (abs(dy) < .9) { xx = dz; xy = 0; xz = -dx; } else { xx = 0; xy = -dz; xz = dy; }
+    const n = hypot(xx, xy, xz) || 1; xx /= n; xy /= n; xz /= n;
+    const yx = dy * xz - dz * xy, yy = dz * xx - dx * xz, yz = dx * xy - dy * xx;
+    const c = cos(spin), s = sin(spin);
+    return [c*xx+s*yx, -s*xx+c*yx, dx, c*xy+s*yy, -s*xy+c*yy, dy, c*xz+s*yz, -s*xz+c*yz, dz];
+}
+class Spring {
+    constructor(f, d) { this.x = this.v = 0; this.k = (TAU * f) ** 2; this.c = 2 * d * sqrt(this.k); }
+    step(target, dt) { this.v += (this.k * (target - this.x) - this.c * this.v) * dt; return this.x += this.v * dt; }
+}
+function sphereDir(i, n) { // sebaran merata di permukaan bola
+    const y = 1 - 2 * (i + .5) / n, r = sqrt(1 - y * y), a = i * 2.399963;
+    return [cos(a) * r, y, sin(a) * r];
+}
+
+// ===================== RASTERIZER BRAILLE + KAMERA 3D =====================
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+const glowCanvas = document.createElement("canvas"), glowCtx = glowCanvas.getContext("2d");
+let viewW, viewH, fit, offY, step, dotCols, dotRows, cellCols, cellRows, sx0, sy0, cellW, cellH, dotSize;
+let zBuf, codeBuf, brightBuf, ownerBuf, image, pixels, brailleLines = [];
+
+const cam = { yaw: 0, pitch: 0, dragYaw: 0, dragPitch: 0, velYaw: 0, cy: 1, sy: 0, cp: 1, sp: 0, F: 1, px: 0, py: 0 };
+let L = [0, 0, 1], H = [0, 0, 1];   // cahaya & arah kilau di ruang dunia (y ke atas)
+const flash = [0, 0];               // cahaya letusan kiri & kanan yang mengenai bunga
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function initBuffers() {
+    const dpr = min(window.devicePixelRatio || 1, 2), s = max(.68, fit) * dpr;
+    canvas.width = Math.round(viewW * dpr); canvas.height = Math.round(viewH * dpr);
+    dotSize = max(1, Math.round(CONFIG.DOT_SIZE * s));
+    sx0 = dotSize + max(1, Math.round(CONFIG.DOT_GAP * s));
+    const cg = Math.round(CONFIG.CELL_GAP * s);
+    cellW = 2 * sx0 + cg; cellH = 4 * sx0 + cg;
+    cellCols = Math.floor(canvas.width / cellW); cellRows = Math.floor(canvas.height / cellH);
+    dotCols = cellCols * 2; dotRows = cellRows * 4;
+    step = viewW / dotCols;
+    const n = dotCols * dotRows;
+    zBuf = new Float32Array(n); codeBuf = new Int16Array(n); brightBuf = new Float32Array(n); ownerBuf = new Int32Array(n);
+    image = ctx.createImageData(canvas.width, canvas.height);
+    pixels = new Uint32Array(image.data.buffer);
+}
+
+// Titik di ruang layar (sudah diproyeksikan)
+function plotScreen(px, py, depth, code, bright, solid, owner) {
+    if (px < 0 || py < 0 || px >= viewW || py >= viewH) return;
+    const gx = px / viewW * dotCols | 0, gy = py / viewH * dotRows | 0;
+    if (solid || !CONFIG.DITHER) { if (bright <= .07) return; }
+    else if (bright < BAYER[(gy & 3) * 4 + (gx & 3)]) return;
+    const i = gy * dotCols + gx;
+    if (depth >= zBuf[i]) { zBuf[i] = depth; codeBuf[i] = code; brightBuf[i] = bright; ownerBuf[i] = owner; }
+}
+// Titik di ruang dunia: diputar kamera, diberi perspektif & kabut kedalaman
+function plot(x, y, z, code, bright, solid, owner) {
+    x -= cam.px; y -= cam.py;
+    const X = x * cam.cy + z * cam.sy, Z1 = z * cam.cy - x * cam.sy;
+    const Y = y * cam.cp - Z1 * cam.sp, Z = y * cam.sp + Z1 * cam.cp;
+    const d = cam.F - Z;
+    if (d < cam.F * .15) return;
+    const s = cam.F / d;
+    plotScreen(cam.px + X * s, cam.py + Y * s, Z, code, bright * clamp(.92 + Z / (700 * fit), .42, 1.12), solid, owner);
+}
+function updateCamera(t, dt) {
+    if (!drag) { cam.dragYaw += cam.velYaw * dt; cam.velYaw *= pow(.12, dt); }
+    cam.yaw = cam.dragYaw + (reduced ? 0 : CONFIG.CAM_SWING * sin(t * CONFIG.CAM_SPEED));
+    cam.pitch = cam.dragPitch + (reduced ? 0 : .07 * sin(t * .31 + 1));
+    cam.cy = cos(cam.yaw); cam.sy = sin(cam.yaw); cam.cp = cos(cam.pitch); cam.sp = sin(cam.pitch);
+    const inv = (x, y, z) => { // kamera -> dunia
+        const Y = y * cam.cp + z * cam.sp, Z = z * cam.cp - y * cam.sp;
+        return [x * cam.cy - Z * cam.sy, -Y, Z * cam.cy + x * cam.sy];
+    };
+    L = inv(-.51, -.55, .66);
+    H = inv(-.28, -.30, .91);
+}
+
+// ===================== GEOMETRI KELOPAK =====================
+const gridCache = new Map();
+function petalGrid(nu, nv) {
+    const key = nu * 1000 + nv;
+    if (gridCache.has(key)) return gridCache.get(key);
+    const bulge = [], openW = [], theta = [], spots = new Uint8Array(nu * nv);
+    for (let i = 0; i < nu; i++) {
+        const u = i / (nu - 1);
+        bulge.push(.105 * pow(max(0, sin(PI * pow(u, 1.7))), .8));
+        openW.push((.24 + .76 * pow(sin(clamp(u / .4) * PI / 2), .8)) * pow(1 - pow(clamp((u - .4) / .6), 1.7), .85) + .012);
+        theta.push(.3 + smooth((u - .02) / .4) + .55 * pow(clamp((u - .55) / .45), 1.5));
+    }
+    let seed = 11;
+    const rng = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    for (let k = 0; k < 24; k++) {
+        const cu = .12 + rng() * .38, cv = -.7 + rng() * 1.4;
+        for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+            const du = (i / (nu - 1) - cu) / .02, dv = (-1 + 2 * j / (nv - 1) - cv) / .075;
+            if (du * du + dv * dv < 1) spots[i * nv + j] = 1;
+        }
+    }
+    const g = { bulge, openW, theta, spots };
+    gridCache.set(key, g);
+    return g;
+}
+const FLORET = [];
+for (let i = 0; i < 24; i++) for (let j = 0; j < 6; j++) {
+    const a = i / 24 * TAU, r = j / 5, lobe = .28 + .72 * pow(abs(cos(2.5 * a)), .8);
+    if (r <= lobe) FLORET.push([cos(a) * r, sin(a) * r, r < .2 ? 2 : r < .4 ? 1 : 0, .55 + .45 * r, r * r * .5]);
+}
+
+// ===================== SULUR SPIRAL =====================
+class Swirl {
+    constructor(p, length, count, base = 2.4) {
+        this.p = p; this.length = length; this.age = 0; this.dur = length / (CONFIG.SWIRL_SPEED * fit);
+        this.t = Array.from({ length: count }, (_, i) => ({
+            ang: base + (i - (count - 1) / 2) * .42 + (random() - .5) * .3, dir: i % 2 ? -1 : 1,
+            turns: 1.6 + random() * .9, color: i % 2 ? BLUE : SKY, delay: random() * .25, tilt: (random() - .5) * 1.6,
+        }));
+    }
+    draw(dt) {
+        this.age += dt;
+        const fade = clamp(1 - (this.age - this.dur - CONFIG.SWIRL_HOLD) / CONFIG.SWIRL_FADE);
+        for (const d of this.t) {
+            const reach = clamp((this.age - d.delay) / this.dur);
+            if (!reach) continue;
+            const n = max(16, this.length * reach / step * 1.1 | 0);
+            let [x, y, z] = this.p;
+            for (let i = 0; i < n; i++) {
+                const u = i / n * reach, th = d.ang + pow(u, 1.7) * d.turns * TAU * d.dir, ds = this.length * reach * (1 - .55 * u) / n;
+                x += cos(th) * ds; y += sin(th) * ds * cos(d.tilt); z += sin(th) * ds * sin(d.tilt) + ds * .25;
+                plot(x, y, z, col(d.color, 1 - .5 * u), (1 - .45 * u) * fade, 1, G_SWIRL);
+            }
+        }
+        return fade > 0;
+    }
+}
+
+// ===================== KUPU-KUPU 3D =====================
+class Butterfly {
+    constructor(p) {
+        this.t = 0; this.landed = false;
+        this.start = [p[0] + 330 * fit, p[1] - 330 * fit, 260 * fit];
+        this.p = this.start.slice(); this.s = this.p.map(v => { const s = new Spring(1.6, .6); s.x = v; return s; });
+        this.yaw = 0;
+    }
+    update(dt, target) {
+        this.t += dt;
+        const f = CONFIG.BUTTERFLY_FLIGHT, r = f + CONFIG.BUTTERFLY_REST;
+        let d, just = false;
+        if (this.t < f) {
+            const u = this.t / f, e = easeOut(u);
+            d = this.start.map((v, i) => lerp(v, target[i], e)); d[1] -= 60 * fit * sin(u * PI);
+        } else if (this.t < r) { just = !this.landed; this.landed = true; d = target; }
+        else { // terbang mengitari buket, bisa lewat di belakang bunga
+            const w = (this.t - r) * .62;
+            d = [cam.px + sin(w) * 400 * fit, offY + (330 + 95 * sin(w * 1.7)) * fit, cos(w) * 330 * fit];
+        }
+        const ox = this.p[0], oz = this.p[2];
+        this.p = this.s.map((s, i) => s.step(d[i], dt));
+        const resting = this.t > f && this.t < r;
+        const want = resting ? .35 : clamp((this.p[0] - ox) / dt / (300 * fit), -1, 1) * .9 + clamp((oz - this.p[2]) / dt / (400 * fit), -.4, .4);
+        this.yaw += (want - this.yaw) * min(1, dt * 3);
+        this.flap = resting ? .55 + .25 * sin(this.t * 3) : .25 + .85 * sin(this.t * CONFIG.BUTTERFLY_FLAP * TAU);
+        return just;
+    }
+    draw() {
+        const w = CONFIG.BUTTERFLY_SIZE * fit, cy = cos(this.yaw), sy = sin(this.yaw), pitch = -.5, cp = cos(pitch), sp = sin(pitch), roll = -.35 * this.yaw - .15, cr = cos(roll), sr = sin(roll);
+        const at = (x, y, z, code, b, solid, own) => {
+            const x1 = x * cr - y * sr, y1 = x * sr + y * cr, y2 = y1 * cp - z * sp, z2 = y1 * sp + z * cp;
+            plot(this.p[0] + x1 * cy + z2 * sy, this.p[1] - y2, this.p[2] + z2 * cy - x1 * sy, code, b, solid, G_FLY + own);
+        };
+        for (let i = 0; i < 26; i++) {
+            const s = i / 25 - .5, r = w * .035 * sqrt(1 - 4 * s * s);
+            for (let a = 0; a < 6; a++) at(cos(a) * r, s * .72 * w, sin(a) * r + 2, col(NAVY, .6), 1, 1, 0);
+        }
+        const nA = clamp(w / step * 1.5 | 0, 18, 64), nR = clamp(w / step * 1.1 | 0, 10, 44);
+        for (const side of [-1, 1]) {
+            for (let k = 0; k < 14; k++) { const u = k / 13; at(side * u * u * .16 * w, (.36 + .3 * u) * w, u * .12 * w, col(SKY, .6), .9, 1, 0); }
+            for (const fore of [0, 1]) {
+                const fl = this.flap * (fore ? 1 : .85), cf = cos(fl), sf = sin(fl), lit = .5 + .5 * abs(cf * .8 + sf * side * -.6);
+                for (let i = 0; i <= nA; i++) {
+                    const v = i / nA, a = fore ? .05 + 1.05 * v : -1.15 + 1.1 * v;
+                    const rim = w * (fore ? .5 + .55 * pow(sin(PI * clamp(v * .75 + .12)), 1.2) : .3 + .42 * pow(sin(PI * clamp(v * .8 + .1)), .9));
+                    for (let j = 1; j <= nR; j++) {
+                        const f = j / nR, r = rim * f, lx = r * cos(a), lag = -.12 * r * f * cos(this.t * CONFIG.BUTTERFLY_FLAP * TAU);
+                        let code = col(BLUE, .25 + .75 * f), b = lit, solid = 0;
+                        if (f > .9 || (f > .3 && i % max(4, nA / 5 | 0) === 0)) { code = col(NAVY, .85); solid = 1; }
+                        else if (f > .72 && f < .84 && i % 6 < 2) { code = col(fore ? WHITE : ORANGE, 1); b = 1; solid = 1; }
+                        at(side * (lx * cf + 2), r * sin(a) + (fore ? .08 : -.02) * w, lx * sf + lag, code, b, solid, 1 + fore + (side > 0 ? 2 : 0));
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ===================== TANGKAI, DAUN, BUNGA =====================
+class LilyStem {
+    constructor(idx, [x, y, z, kind, face, tilt]) {
+        Object.assign(this, { idx, kind });
+        this.face = face * PI / 180; this.tilt = tilt * PI / 180;
+        this.blue = idx % 2 === 1;
+        this.len = CONFIG.LILY_SIZE * fit;
+        this.phase = random() * TAU; this.fat = .95 + random() * .2; this.twist = (random() - .5) * .44; this.jit = (random() - .5) * .1;
+        this.hx = viewW / 2 + x * fit; this.hy = offY + y * fit; this.hz = z * fit;
+        this.ax = viewW / 2 + x * .3 * fit; this.ay = viewH * .97; this.az = z * .35 * fit; // tangkai menyatu di bawah
+        this.grow = this.bloom = 0; this.swirled = false; this.spring = new Spring(.55, .2);
+        const nl = 3 + idx % 2;
+        this.leaves = Array.from({ length: nl }, (_, i) => ({
+            u: .2 + .62 * i / (nl - 1), side: i % 2 ? 1 : -1, len: CONFIG.LEAF_LENGTH * (.8 + random() * .4) * (1.05 - .28 * i / nl),
+            w: .12 + random() * .03, a0: .35 + random() * .4, droop: .7 + random() * .7, phase: random() * TAU, zdir: (random() - .35) * 1.3,
+        }));
+        this.sprigs = [0, 1].map(j => ({
+            u: .48 + j * .32, side: (idx + j) % 2 ? -1 : 1, len: 85 + random() * 48, ang: .52 + random() * .45, curl: .25 + random() * .35,
+            phase: random() * TAU, blue: (idx + j) % 2 === 0, zdir: (random() - .4) * 1.4,
+            fl: Array.from({ length: 4 + j }, (_, k) => ({ u: .42 + .55 * k / (3 + j), side: k % 2 ? -1 : 1, len: 14 + random() * 12, s: .72 + random() * .28, spin: random() * TAU, delay: .2 + k * .22 })),
+        }));
+    }
+    update(dt, t, canGrow) {
+        if (canGrow) this.grow = clamp(this.grow + dt / CONFIG.GROW_TIME);
+        if (this.grow > .55) this.bloom = min(this.kind === "bud" ? 0 : this.kind === "half" ? .52 : 1, this.bloom + dt / CONFIG.BLOOM_TIME);
+        this.spring.step(wind(t) * CONFIG.WIND_STRENGTH * .35, dt);
+    }
+    head(t) {
+        const g = easeOut(this.grow), w = CONFIG.WIND_STRENGTH * fit * g;
+        return [lerp(this.ax, this.hx, g) + wind(t + this.phase * .2) * w * .6, lerp(this.ay, this.hy, g) + cos(t * 1.1 + this.phase) * 4 * g * fit, lerp(this.az, this.hz, g) + sin(t * .9 + this.phase) * w * .5];
+    }
+    draw(t) {
+        if (this.grow <= 0) return null;
+        const h = this.head(t), g = easeOut(this.grow), { ax, ay, az } = this, back = 12 * fit;
+        const mx = ax + (h[0] - ax) * .35 + 12 * fit * sin(this.phase + t * .7) * g, my = (ay + h[1]) / 2, mz = (az + h[2]) / 2 - 30 * fit;
+        const at = s => { const q = 1 - s, a = q * q, b = 2 * q * s, c = s * s; return [a * ax + b * mx + c * h[0], a * ay + b * my + c * h[1], a * az + b * mz + c * (h[2] - back)]; };
+        const dir = s => atan2(-((1 - s) * (my - ay) + s * (h[1] - my)), (1 - s) * (mx - ax) + s * (h[0] - mx));
+
+        // Batang berbentuk tabung dengan bayangan bulat
+        const n = max(18, hypot(h[0] - ax, h[1] - ay) / step * 1.2 | 0);
+        for (let i = 0; i <= n; i++) {
+            const u = i / n, p = at(u), r = max(step, CONFIG.STEM_WIDTH * (1 - .5 * u) * fit * .55), na = odd(r * 3 / step, 5, 15);
+            for (let j = 0; j < na; j++) {
+                const a = j / na * TAU, nx = cos(a), nz = sin(a), lit = max(0, nx * L[0] + nz * L[2]);
+                plot(p[0] + nx * r, p[1], p[2] + nz * r, col(GREEN, 1 - .5 * lit * lit), .3 + .75 * lit, 0, G_STEM + this.idx);
+            }
+        }
+        // Daun melengkung ke depan/belakang
+        this.leaves.forEach((lf, li) => {
+            const un = clamp((this.grow - lf.u * .48) / .45);
+            if (!un) return;
+            let [x, y, z] = at(lf.u);
+            const hd = dir(lf.u), len = lf.len * fit * (.25 + .75 * un), nu = clamp(len / step * 1.15 | 0, 10, 70), nv = odd(lf.w * len * 2.3 / step, 3, 19);
+            const sway = .1 * wind(t - .3 + lf.phase * .1) + .06 * sin(t * 1.3 + lf.phase) + this.spring.x * .002;
+            for (let i = 0; i < nu; i++) {
+                const u = i / (nu - 1), a = hd - lf.side * (lf.a0 + lf.droop * un * pow(u, 1.4)) + sway * pow(u, 1.5), za = lf.zdir * (.4 + .6 * u), ds = len / nu * cos(za * .6);
+                x += cos(a) * ds; y -= sin(a) * ds; z += len / nu * sin(za);
+                const nx = sin(a), ny = cos(a), w = lf.w * len * (pow(sin(PI * pow(u, .7)), .8) + .12 * pow(1 - u, 3)) * un;
+                for (let j = 0; j < nv; j++) {
+                    const v = -1 + 2 * j / (nv - 1), slope = v * 1.1, nn = 1 / sqrt(1 + slope * slope);
+                    const lit = abs((-slope * nx * L[0] + slope * ny * L[1] + L[2]) * nn);
+                    const vein = abs(v) < 1.2 / nv;
+                    plot(x + v * w * nx, y + v * w * ny, z + v * v * w * .55, col(GREEN, vein ? .45 : 1 - .35 * lit * lit), (.24 + .72 * lit) * (vein ? 1.15 : 1), 0, G_LEAF + this.idx * 20 + li);
+                }
+            }
+        });
+        // Bunga-bunga kecil
+        this.sprigs.forEach((sp, si) => {
+            const age = (this.grow - sp.u * .58) * CONFIG.GROW_TIME + max(0, this.bloom) * 2;
+            if (age <= 0 || this.grow <= sp.u * .58) return;
+            let [x, y, z] = at(sp.u);
+            const hd = dir(sp.u), sg = smooth(age / .6), len = sp.len * fit * sg, ns = max(8, len / step * 1.2 | 0), pts = [];
+            for (let i = 0; i < ns; i++) {
+                const u = i / (ns - 1), a = hd - sp.side * sp.ang + .1 * sin(t * 1.3 + sp.phase) + sp.side * sp.curl * pow(u, 1.6) * sg;
+                x += cos(a) * len / ns; y -= sin(a) * len / ns; z += sp.zdir * len / ns; pts.push([x, y, z, a]);
+                plot(x, y, z, col(GREEN, 1), .75, 1, G_SPRIG + this.idx * 20 + si);
+            }
+            const codes = sp.blue ? [col(BLUE, 1), col(WHITE, 0), col(ORANGE, 1)] : [col(WHITE, 0), col(SKY, 1), col(ORANGE, 1)];
+            for (const f of sp.fl) {
+                const o = smooth((age - f.delay) / .8);
+                if (!o) continue;
+                const p = pts[f.u * (ns - 1) | 0], a = p[3] + f.side * .55 * o, l = f.len * fit * o, r = CONFIG.SPRIG_SIZE * fit * f.s * easeBack(o), sn = f.spin + .14 * sin(t * 1.4 + sp.phase), c = cos(sn), s = sin(sn), lean = f.side * .6;
+                for (const [ux, uy, zone, sh, cup] of FLORET) {
+                    const X = (ux * c - uy * s) * r, Y = (ux * s + uy * c) * r;
+                    plot(p[0] + cos(a) * l + X * cos(lean), p[1] - sin(a) * l - Y, p[2] + X * sin(lean) + cup * r + 3, codes[zone], sh, 0, G_SPRIG + 500 + this.idx * 20 + si);
+                }
+            }
+        });
+        this.flower(h, t, g);
+        return h;
+    }
+    flower([hx, hy, hz], t, g) {
+        const len = this.len * (.35 + .65 * g), bud = this.kind === "bud";
+        const nu = clamp(len / step * (bud ? 1.1 : 1.25) | 0, 14, 80), nv = odd(len * (bud ? .3 : .58) / step, 7, 41), G = petalGrid(nu, nv);
+        const ct = cos(this.tilt), R = lookRotation(cos(this.face) * ct, sin(this.face) * ct, sin(this.tilt), .08 * sin(t * 1.7 + this.phase));
+        const rot = (x, y, z, code, b, solid, part) => plot(hx + (R[0]*x + R[1]*y + R[2]*z) * len, hy - (R[3]*x + R[4]*y + R[5]*z) * len, hz + (R[6]*x + R[7]*y + R[8]*z) * len, code, b, solid, this.idx * 100 + part);
+        // cahaya dipindah ke ruang lokal bunga
+        const loc = V => [R[0]*V[0]+R[3]*V[1]+R[6]*V[2], R[1]*V[0]+R[4]*V[1]+R[7]*V[2], R[2]*V[0]+R[5]*V[1]+R[8]*V[2]];
+        const l = loc(L), hv = loc(H), fl = loc([-.85, .5, .2]), fr = loc([.85, .5, .2]);
+        for (let k = 0; k < 6; k++) {
+            const inner = k & 1, pb = easeBack((this.bloom - .16 * inner) / .8), o = clamp(pb), phi = k * PI / 3 + this.jit;
+            const ex = cos(phi), ey = sin(phi), px = -ey, py = ex, ds = (inner ? 1 : .96) / nu;
+            let sx = 0, sy = 0, sz = 0;
+            for (let i = 0; i < nu; i++) {
+                const u = i / (nu - 1), th = pb * G.theta[i], st = sin(th), c = cos(th);
+                sx += st * ex * ds; sy += st * ey * ds; sz += c * ds;
+                const e0 = .03 + (1 - o) * G.bulge[i] * this.fat, cx = sx + e0 * ex, cy = sy + e0 * ey;
+                const ix = -c * ex, iy = -c * ey, iz = st, tw = .6 * this.twist * u * o, a = cos(tw), b = sin(tw);
+                const wx = a * px + b * ix, wy = a * py + b * iy, wz = b * iz, nx = -b * px + a * ix, ny = -b * py + a * iy, nz = a * iz;
+                const wBud = 1.12 * G.bulge[i] * this.fat + .015, w = lerp(wBud, (inner ? .25 : .2) * G.openW[i], o), cup = .5 - .1 * o;
+                const ruf = (inner ? .05 : .03) * sin(u * 19 + t * 2 + this.phase) * clamp(u / .3) * o;
+                for (let j = 0; j < nv; j++) {
+                    const v = -1 + 2 * j / (nv - 1), av = abs(v), fur = .1 * exp(-v * v / .0324) * clamp(1 - u / .8);
+                    const lift = (cup * v * v - (.14 * av * av * av + fur) * o) * w + ruf * av * av * av;
+                    // normal per titik: lengkung & alur kelopak benar-benar menangkap cahaya
+                    const sl = 1.5 * (2 * cup * v + (-.42 * v * av + fur * v / .0162) * o) + ruf * 3 * v * av / max(w, .03), q = 1 / sqrt(1 + sl * sl);
+                    const Nx = (nx - sl * wx) * q, Ny = (ny - sl * wy) * q, Nz = (nz - sl * wz) * q;
+                    const d = abs(Nx*l[0] + Ny*l[1] + Nz*l[2]), sp = pow(abs(Nx*hv[0] + Ny*hv[1] + Nz*hv[2]), 18);
+                    let light = .2 + .78 * d;
+                    light *= .5 + .5 * clamp(u / .34); // gelap di dalam corong
+                    if (flash[0] > .02) light += flash[0] * .5 * max(0, Nx*fl[0] + Ny*fl[1] + Nz*fl[2]);
+                    if (flash[1] > .02) light += flash[1] * .5 * max(0, Nx*fr[0] + Ny*fr[1] + Nz*fr[2]);
+                    const rib = exp(-v * v / .0256) * clamp(1 - u / .8) * .35;
+                    let m = this.blue ? lerp(.95 - .5 * u, 1.15 - .9 * pow(u, 1.1), o) : lerp(.65 * pow(1 - u, 1.4) + .05 + rib, pow(clamp(1 - u / .4), 1.3) * .85 + rib, o);
+                    m = clamp(m) + (1 - d) * .35 - sp * .4; // bayangan kebiruan, kilau putih
+                    let code = col(BLUE, m), solid = 0;
+                    if (bud) { if (u < .3) code = col(GREEN, 1 - sp * .5); else if (u < .5) code = col(GREEN, .35); }
+                    else if (av < .05 && u > .06 && u < .85 && o > .35) { code = this.blue ? col(WHITE, 0) : col(BLUE, .6); solid = 1; light = max(light, .45); }
+                    else if (o > .55 && av > .18 && G.spots[i * nv + j]) { code = col(NAVY, 1); solid = 1; light = .75; }
+                    rot(cx + v * w * wx + lift * nx, cy + v * w * wy + lift * ny, sz + v * w * wz + lift * nz, code, clamp(light + sp * .35, 0, 1), solid, o > .2 ? k : 0);
+                }
+            }
+        }
+        const s = clamp(this.bloom * 1.25 - .25);
+        if (!s) return;
+        const ns = clamp(len * .7 / step | 0, 12, 50);
+        for (let i = 0; i < 7; i++) { // 6 benang sari + putik
+            const pist = i === 6, a = i * PI / 3 + PI / 6, ex = cos(a), ey = sin(a), ln = (.3 + .5 * s) * (pist ? .9 : .84);
+            let x = 0, y = 0, z = 0;
+            for (let j = 0; j < ns; j++) {
+                const q = j / (ns - 1), th = pist ? .06 * s * q : .3 * s + .55 * s * q * q;
+                x += sin(th) * ex * ln / ns; y += sin(th) * ey * ln / ns; z += cos(th) * ln / ns;
+                rot(x, y, z, pist ? col(WHITE, 0) : col(SKY, .8), .6 + .35 * q, 1, 6);
+            }
+            for (let p = 0; p < 40; p++) { // kepala sari berbentuk kapsul 3D
+                const [dx, dy, dz] = sphereDir(p, 40), A = pist ? .022 : .05, B = pist ? .022 : .018;
+                const lit = dx * l[0] + dy * l[1] + dz * l[2];
+                rot(x - dx * ey * A + dy * ex * B, y + dx * ex * A + dy * ey * B, z + dz * B, pist ? col(SKY, .5) : col(ORANGE, 1 - .4 * max(0, lit)), .72 + .28 * lit, 1, 7);
+            }
+        }
+    }
+}
+
+// ===================== TULISAN 3D =====================
+// Mengubah teks menjadi awan titik: muka depan + dinding samping huruf
+function buildText(width) {
+    const c = document.createElement("canvas"), x = c.getContext("2d", { willReadFrequently: true });
+    const font = s => `900 ${s}px "Arial Black", "Segoe UI Black", Roboto, "Helvetica Neue", Arial, sans-serif`;
+    x.font = font(100);
+    const measure = (s, z) => { x.font = font(z); return [...s].reduce((w, ch) => w + x.measureText(ch).width + z * .07, -z * .07); };
+    const size = 100 * width / max(...CONFIG.TEXT_LINES.map(s => measure(s, 100))), lh = size * .92, K = 2;
+    const W = width + 8, Ht = lh * CONFIG.TEXT_LINES.length + size * .35;
+    c.width = W * K; c.height = Ht * K;
+    x.scale(K, K); x.font = font(size); x.textBaseline = "alphabetic"; x.fillStyle = "#fff";
+    CONFIG.TEXT_LINES.forEach((s, i) => {
+        let X = (W - measure(s, size)) / 2;
+        for (const ch of s) { x.fillText(ch, X, size * .82 + i * lh); X += x.measureText(ch).width + size * .07; }
+    });
+    const d = x.getImageData(0, 0, c.width, c.height).data;
+    const on = (a, b) => { a = a * K | 0; b = b * K | 0; return a >= 0 && b >= 0 && a < c.width && b < c.height && d[(b * c.width + a) * 4 + 3] > 128; };
+    const g = step * .8, D = size * CONFIG.TEXT_DEPTH, layers = Math.ceil(D / g), pts = [];
+    for (let b = 0; b < Ht; b += g) for (let a = 0; a < W; a += g) {
+        if (!on(a, b)) continue;
+        const X = a - W / 2, Y = b - Ht / 2;
+        pts.push([X, Y, D / 2, 0, 0, 1]);
+        const nx = on(a - g, b) - on(a + g, b), ny = on(a, b - g) - on(a, b + g);
+        if (nx || ny) { const n = hypot(nx, ny); for (let k = 0; k <= layers; k++) pts.push([X, Y, D / 2 - (k + .6) / layers * D, nx / n, ny / n, 0]); }
+    }
+    for (let i = pts.length - 1; i > 0; i--) { const j = random() * (i + 1) | 0; [pts[i], pts[j]] = [pts[j], pts[i]]; }
+    return { pts, W, H: Ht };
+}
+
+const RAYS = 90;
+class TextFirework { // roket -> letusan bola -> tulisan 3D -> runtuh -> ulang
+    constructor(side) {
+        this.side = side; // 0 kiri, 1 kanan
+        const portrait = viewW < viewH * 1.1, sgn = side ? 1 : -1;
+        const w = portrait ? viewW * .4 : clamp(viewW / 2 - 325 * fit - 16, viewW * .19, 430 * fit);
+        const T = buildText(w);
+        this.w = w;
+        this.x = viewW / 2 + sgn * (viewW / 2 - 16 - w * .56);
+        this.y = portrait ? max(T.H * .75, offY * .5) : max(T.H * .62, 165 * fit);
+        this.t = -CONFIG.FIREWORK_DELAY[side];
+        this.main = side ? ORANGE : BLUE;
+        this.R = w * .78;
+        this.p = T.pts.map((q, i) => {
+            const [dx, dy, dz] = sphereDir(i % RAYS, RAYS), r = .25 + .75 * sqrt(random()), j = .035;
+            return { q, dx: dx + (random() - .5) * j, dy: dy + (random() - .5) * j, dz: dz + (random() - .5) * j, r,
+                delay: random() * .45, ph: random() * TAU, ray: i % RAYS, fx: random() - .5, fz: random() - .5, fd: random() * .7 };
+        });
+    }
+    draw(dt, T) {
+        this.t += dt;
+        const C = CONFIG, t = this.t, s = this.side, sgn = s ? 1 : -1;
+        if (t < 0) return;
+        if (t < C.ROCKET_TIME) { // roket naik berputar
+            for (let i = 0; i < 90; i++) {
+                const a = t - i * .006;
+                if (a < 0) break;
+                const e = 1 - pow(1 - a / C.ROCKET_TIME, 1.8), f = i / 90, sp = f * f * 9 * fit;
+                plotScreen(this.x - sgn * 50 * fit * (1 - e) + sin(a * 16) * 5 * fit + (random() - .5) * sp, lerp(viewH, this.y, e) + (random() - .5) * sp, 260, col(i < 6 ? WHITE : i % 3 ? this.main : ORANGE, 1 - f * .3), 1 - f * .85, 1, G_TEXT + 5);
+            }
+            return;
+        }
+        const b = t - C.ROCKET_TIME, end = C.BURST_TIME + C.MORPH_TIME + .45 + C.TEXT_HOLD, fall = b - end;
+        if (fall > C.FALL_TIME) { this.t = -.5 - random() * .5; return; }
+        flash[s] = max(flash[s], exp(-b * 3.2));
+        // putaran tulisan dalam 3D, dibatasi supaya selalu terbaca
+        const ry = -sgn * .2 + .42 * sin(T * .95 + s * 1.7) + .3 * sin(cam.yaw), rx = .16 * sin(T * .7 + s) + cam.pitch * .4;
+        const cy = cos(ry), sy = sin(ry), cx = cos(rx), sx = sin(rx), F = this.w * 3.2;
+        const spread = this.R * (1 - exp(-3.6 * b)), grav = 26 * fit * b * b, main = this.main;
+        for (const o of this.p) {
+            const q = o.q, e = smooth((b - C.BURST_TIME - o.delay) / C.MORPH_TIME);
+            let x, y, z, code, br;
+            if (e < 1) {
+                const r = spread * o.r, k = sin(e * PI) * .5, X = o.dx * r, Z = o.dz * r, ck = cos(k), sk = sin(k);
+                x = lerp(X * ck + Z * sk, q[0], e); y = lerp(o.dy * r + grav * .4, q[1], e); z = lerp(Z * ck - X * sk, q[2], e);
+            } else { x = q[0]; y = q[1]; z = q[2]; }
+            let life = 1;
+            if (fall > o.fd) { const a = fall - o.fd; x += o.fx * 70 * fit * a; y += 150 * fit * a * a; z += o.fz * 90 * fit * a; life = clamp(1 - a / (C.FALL_TIME - .7)); }
+            const X = x * cy + z * sy, Z1 = z * cy - x * sy, Y = y * cx - Z1 * sx, Z = y * sx + Z1 * cx, p = F / (F - Z);
+            if (e < .75) { // warna sinar kembang api
+                const c = o.ray % 5 === 0 ? WHITE : o.ray % 5 === 1 ? SKY : o.ray % 5 === 2 ? (main === BLUE ? ORANGE : BLUE) : main;
+                code = col(c, clamp(b * 1.6) * (.45 + .55 * (1 - o.r * .5)));
+                br = (.35 + .65 * o.r) * (.75 + .25 * sin(b * 22 + o.ph)) * clamp(.8 + Z / this.R * .4, .35, 1);
+            } else if (q[5]) { // muka depan huruf
+                const sweep = exp(-pow((q[0] + q[1] * .5 - ((T * .45 + s * .5) % 2.4 - 1.2) * this.w) / (this.w * .07), 2));
+                code = col(main === BLUE ? SKY : ORANGE, (main === BLUE ? .3 : .3) * (q[1] / this.w * 2 + .5) - sweep); br = .93 + .07 * sin(T * 5 + o.ph);
+            } else { // dinding samping huruf, diberi cahaya sesuai arahnya
+                const n = q[3] * cy, lit = clamp(-n * .5 - q[4] * .6 + .35);
+                code = col(main, 1 - .25 * lit); br = .3 + .42 * lit;
+            }
+            plotScreen(this.x + X * p, this.y + Y * p, 300 + Z, code, br * life, 1, G_TEXT + s * 10 + (e < .75 ? 0 : 1 + q[5]));
+        }
+    }
+}
+
+class Shell { // kembang api kecil di belakang, sisi kiri/kanan
+    constructor(side) {
+        const sgn = side ? 1 : -1;
+        this.side = side; this.t = 0; this.rise = .8 + random() * .3;
+        this.x = viewW / 2 + sgn * viewW * (.33 + random() * .13);
+        this.y = viewH * (.42 + random() * .3); this.z = -(40 + random() * 160) * fit;
+        this.R = (75 + random() * 60) * fit;
+        [this.a, this.b] = [[BLUE, SKY], [ORANGE, WHITE], [SKY, WHITE], [WHITE, BLUE], [ORANGE, BLUE]][random() * 5 | 0];
+        this.spin = random() * TAU;
+    }
+    draw(dt) {
+        this.t += dt;
+        if (this.t < this.rise) {
+            for (let i = 0; i < 40; i++) {
+                const a = this.t - i * .007; if (a < 0) break;
+                plot(this.x + sin(a * 20) * 3 * fit, lerp(viewH, this.y, 1 - pow(1 - a / this.rise, 2)), this.z, col(this.a, i / 20), 1 - i / 42, 1, G_SHELL);
+            }
+            return true;
+        }
+        const b = this.t - this.rise, life = clamp(1 - b / 1.9), n = 60, c = cos(this.spin), s = sin(this.spin);
+        flash[this.side] = max(flash[this.side], .45 * exp(-b * 4));
+        for (let i = 0; i < n; i++) {
+            const [dx, dy, dz] = sphereDir(i, n), X = dx * c + dz * s, Z = dz * c - dx * s;
+            for (let k = 0; k < 16; k++) {
+                const a = b - k * .028; if (a < 0) break;
+                const r = this.R * (1 - exp(-3 * a)), tw = b > .9 ? .5 + .5 * sin(b * 30 + i * 2 + k) : 1;
+                plot(this.x + X * r, this.y + dy * r + 34 * fit * a * a, this.z + Z * r, col(k < 3 && b < .5 ? WHITE : i % 3 ? this.a : this.b, .4 + b), life * (1 - k / 17) * tw, 1, G_SHELL + 1);
+            }
+        }
+        return life > 0;
+    }
+}
+
+// ===================== ADEGAN & LOOP =====================
+let stems, butterfly, swirls, stars, sparks, texts, shells, simT, shellClock, last = performance.now(), drag = null;
+
+function resetScene() {
+    viewW = max(280, innerWidth); viewH = max(240, innerHeight);
+    const portrait = viewW < viewH * 1.1;
+    fit = min(viewW / (portrait ? CONFIG.BOUQUET_W : CONFIG.DESIGN_W), viewH / CONFIG.DESIGN_H);
+    offY = (viewH - CONFIG.DESIGN_H * fit) * .6;
+    initBuffers();
+    cam.px = viewW / 2; cam.py = offY + 360 * fit; cam.F = CONFIG.CAM_DIST * fit;
+    cam.dragYaw = cam.dragPitch = cam.velYaw = 0;
+    stems = BOUQUET.map((s, i) => new LilyStem(i, s));
+    stems[0].grow = .65; stems[0].bloom = .25;
+    butterfly = new Butterfly([stems[0].hx, stems[0].hy, stems[0].hz]);
+    swirls = []; sparks = []; shells = [];
+    texts = [new TextFirework(0), new TextFirework(1)];
+    stars = Array.from({ length: CONFIG.SPARKLES }, () => ({
+        x: (random() - .5) * 2.2 * viewW, y: random() * viewH * 1.2, z: (random() * 1.7 - 1.3) * 520 * fit,
+        vx: (random() - .5) * 14, vy: -4 - random() * 12, ph: random() * TAU, sky: random() < .35,
+    }));
+    simT = .05; shellClock = -3.6; flash[0] = flash[1] = 0;
+}
+
+function render() {
+    pixels.fill(0xFF000000);
+    const W = canvas.width, lines = [];
+    for (let cr = 0; cr < cellRows; cr++) {
+        let row = "";
+        for (let cc = 0; cc < cellCols; cc++) {
+            let mask = 0x2800;
+            for (let k = 0; k < 8; k++) {
+                const r = cr * 4 + (k >> 1), c = cc * 2 + (k & 1), i = r * dotCols + c, code = codeBuf[i];
+                if (code < 0) continue;
+                if (CONFIG.OUTLINE && r > 0) { const up = ownerBuf[i - dotCols]; if (up !== -1 && up !== ownerBuf[i] && zBuf[i - dotCols] > zBuf[i]) continue; }
+                mask |= BITS[k];
+                const p = RGB[code], b = clamp(brightBuf[i]);
+                const v = 0xFF000000 | (p[2] * b) << 16 | (p[1] * b) << 8 | p[0] * b;
+                let o = (cr * cellH + (k >> 1) * sx0) * W + cc * cellW + (k & 1) * sx0;
+                for (let y = 0; y < dotSize; y++, o += W) for (let x = 0; x < dotSize; x++) pixels[o + x] = v;
+            }
+            row += String.fromCharCode(mask);
+        }
+        lines.push(row);
+    }
+    brailleLines = lines;
+    ctx.putImageData(image, 0, 0);
+    if (CONFIG.GLOW) {
+        const gw = max(1, canvas.width >> 3), gh = max(1, canvas.height >> 3);
+        if (glowCanvas.width !== gw || glowCanvas.height !== gh) { glowCanvas.width = gw; glowCanvas.height = gh; }
+        glowCtx.globalCompositeOperation = "copy";
+        glowCtx.drawImage(canvas, 0, 0, gw, gh);
+        ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = .5;
+        ctx.drawImage(glowCanvas, 0, 0, canvas.width, canvas.height);
+        ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+    }
+}
+
+function frame(now) {
+    try {
+        const dt = clamp((now - last) / 1000, .001, .05);
+        last = now; simT += dt;
+        zBuf.fill(-1e9); codeBuf.fill(-1); ownerBuf.fill(-1);
+        updateCamera(simT, dt);
+
+        for (const s of stars) {
+            s.x += s.vx * dt; s.y += s.vy * dt; s.ph += dt * 2.5;
+            if (s.y < -.1 * viewH) s.y += 1.2 * viewH;
+            plot(cam.px + s.x, s.y, s.z, col(s.sky ? SKY : WHITE, .5), (.35 + .65 * (.5 + .5 * sin(s.ph))) * .7, 1, G_SPARK);
+        }
+        // kembang api dihitung dulu agar kilatnya menerangi kelopak
+        flash[0] = flash[1] = 0;
+        for (const f of texts) f.draw(dt, simT);
+        shellClock += dt;
+        if (CONFIG.SMALL_SHELLS && shellClock > CONFIG.SMALL_SHELLS) {
+            shellClock = -random() * .5;
+            this.nextSide = !this.nextSide; shells.push(new Shell(this.nextSide ? 1 : 0));
+        }
+        shells = shells.filter(s => s.draw(dt));
+
+        const h0 = stems[0].head(simT);
+        if (butterfly.update(dt, [h0[0], h0[1] - 20 * fit, h0[2] + 118 * fit])) {
+            swirls.push(new Swirl(butterfly.p, CONFIG.SWIRL_LENGTH * fit, CONFIG.SWIRL_COUNT));
+            for (let i = 0; i < CONFIG.TOUCH_SPARKS; i++) {
+                const d = sphereDir(i, CONFIG.TOUCH_SPARKS), v = (60 + random() * 150) * fit;
+                sparks.push({ p: butterfly.p.slice(), v: d.map(k => k * v), life: 1, sky: i % 2 });
+            }
+        }
+        sparks = sparks.filter(s => {
+            for (let k = 0; k < 3; k++) { s.p[k] += s.v[k] * dt; s.v[k] *= pow(.1, dt); }
+            s.life -= dt * .85;
+            plot(s.p[0], s.p[1], s.p[2], col(SKY, s.sky), s.life, 1, G_SPARK + 1);
+            return s.life > 0;
+        });
+
+        const release = CONFIG.BUTTERFLY_FLIGHT * .45;
+        stems.forEach((s, i) => {
+            s.update(dt, simT, !i || simT >= release + abs(s.hx - stems[0].hx) / fit / CONFIG.SPREAD_SPEED);
+            const h = s.draw(simT);
+            if (h && !s.swirled && s.bloom >= .45) { s.swirled = true; swirls.push(new Swirl(h, 105 * fit, 2, -s.face)); }
+        });
+        if (simT > release && Math.floor((simT - dt) / CONFIG.AMBIENT_SWIRLS) < Math.floor(simT / CONFIG.AMBIENT_SWIRLS))
+            swirls.push(new Swirl(stems[random() * stems.length | 0].head(simT), 110 * fit, 2));
+        swirls = swirls.filter(s => s.draw(dt));
+        butterfly.draw();
+        render();
+        requestAnimationFrame(tick);
+    } catch (err) { showFatalError(err); }
+}
+const loopState = { nextSide: false };
+const tick = frame.bind(loopState);
+
+// ===================== KONTROL =====================
+const toastEl = document.getElementById("toast");
+let toastTimer;
+function toast(msg) { toastEl.textContent = msg; toastEl.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2000); }
+function save(href, name) { const a = document.createElement("a"); a.download = name; a.href = href; a.click(); }
+const actions = {
+    restart() { resetScene(); toast("Animasi diulang"); },
+    fullscreen() { (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())?.catch(() => toast("Layar penuh tidak didukung di sini")); },
+    png() { save(canvas.toDataURL("image/png"), `lily_bloom_3d_${Date.now()}.png`); toast("Gambar PNG disimpan"); },
+    txt() {
+        const url = URL.createObjectURL(new Blob([brailleLines.join("\n")], { type: "text/plain;charset=utf-8" }));
+        save(url, `lily_bloom_braille_${Date.now()}.txt`); setTimeout(() => URL.revokeObjectURL(url), 1000); toast("Teks Braille diekspor");
+    },
+};
+for (const k in actions) document.getElementById("btn-" + k).addEventListener("click", ev => { ev.currentTarget.blur(); actions[k](); });
+addEventListener("keydown", e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.code === "Space" && e.target.tagName !== "BUTTON") { e.preventDefault(); actions.restart(); }
+    const k = { f: "fullscreen", s: "png", t: "txt" }[e.key.toLowerCase()];
+    if (k) actions[k]();
+});
+canvas.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, t: performance.now() }; cam.velYaw = 0; canvas.setPointerCapture(e.pointerId); canvas.classList.add("dragging"); });
+canvas.addEventListener("pointermove", e => {
+    if (!drag) return;
+    const dx = (e.clientX - drag.x) * .007, now = performance.now();
+    cam.dragYaw += dx; cam.velYaw = lerp(cam.velYaw, dx / max(.008, (now - drag.t) / 1000), .4);
+    cam.dragPitch = clamp(cam.dragPitch - (e.clientY - drag.y) * .004, -.6, .6);
+    drag = { x: e.clientX, y: e.clientY, t: now };
+});
+for (const n of ["pointerup", "pointercancel"]) canvas.addEventListener(n, () => { if (drag && performance.now() - drag.t > 80) cam.velYaw = 0; drag = null; canvas.classList.remove("dragging"); });
+let resizeTimer;
+addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(resetScene, 150); });
+
+try { resetScene(); requestAnimationFrame(tick); } catch (e) { showFatalError(e); }
+})();
+</script>
+</body>
+</html>
